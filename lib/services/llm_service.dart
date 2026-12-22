@@ -1,5 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import '../models/jarvis_models.dart';
 
 /// Abstract interface for an LLM backend (local Ollama, cloud OpenAI/Groq, or offline).
@@ -204,6 +207,35 @@ class JarvisLlmService {
         model: model.trim().isEmpty ? 'llama-3.1-8b-instant' : model.trim(),
       );
     }
+  }
+
+  /// Downloads a free, open-weight GGUF model from Hugging Face to local storage.
+  Future<String> downloadFreeModel({
+    required void Function(double progress) onProgress,
+  }) async {
+    // Free Apache 2.0 Qwen2.5-0.5B-Instruct Q4_K_M (~400 MB) - no login required
+    const url =
+        'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf';
+    final dir = await getApplicationDocumentsDirectory();
+    final filePath = p.join(dir.path, 'jarvis_local_model.gguf');
+    final file = File(filePath);
+
+    final request = http.Request('GET', Uri.parse(url));
+    final response = await request.send();
+    final total = response.contentLength ?? 0;
+    int received = 0;
+
+    final sink = file.openWrite();
+    await for (final chunk in response.stream) {
+      sink.add(chunk);
+      received += chunk.length;
+      if (total > 0) {
+        onProgress(received / total);
+      }
+    }
+    await sink.close();
+    await backend.loadModel(filePath);
+    return filePath;
   }
 
   Future<String> respond({

@@ -45,6 +45,7 @@ dependencies:
   file_picker: ^13.6.3
   intl: ^0.20.3
   http: ^1.7.0
+  llama_cpp_flutter: ^0.8.0
 
 dev_dependencies:
   flutter_test:
