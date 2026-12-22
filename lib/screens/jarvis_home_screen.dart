@@ -195,8 +195,7 @@ class _JarvisHomeScreenState extends State<JarvisHomeScreen> {
       return;
     }
 
-    setState(() => _wakeWordEnabled = true);
-    await widget.voiceService.startWakeWordListening(
+    final started = await widget.voiceService.startWakeWordListening(
       onWakeDetected: (command) async {
         if (!mounted) return;
         if (command.isNotEmpty) {
@@ -209,6 +208,16 @@ class _JarvisHomeScreenState extends State<JarvisHomeScreen> {
         }
       },
     );
+    if (!mounted) return;
+    if (started) {
+      setState(() => _wakeWordEnabled = true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Microphone permission required for "Hey Jarvis" wake word.'),
+        ),
+      );
+    }
   }
 
   Future<void> _openMemorySheet() async {

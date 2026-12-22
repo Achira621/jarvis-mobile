@@ -1,4 +1,5 @@
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 /// Handles on-device Speech-to-Text (STT) and Text-to-Speech (TTS).
@@ -26,6 +27,9 @@ class VoiceService {
   }
 
   Future<bool> init() async {
+    final micStatus = await Permission.microphone.request();
+    if (!micStatus.isGranted) return false;
+
     if (_sttInitialized) return true;
     _sttInitialized = await _stt.initialize();
     await _tts.setLanguage('en-US');
@@ -38,13 +42,14 @@ class VoiceService {
   }
 
   /// Continuously listens for the "Hey Jarvis" wake word.
-  Future<void> startWakeWordListening({
+  Future<bool> startWakeWordListening({
     required void Function(String commandAfterWakeWord) onWakeDetected,
   }) async {
     final ok = await init();
-    if (!ok) return;
+    if (!ok) return false;
     _wakeWordActive = true;
     _listenForWakeLoop(onWakeDetected, backoffMs: 300);
+    return true;
   }
 
   Future<void> _listenForWakeLoop(
