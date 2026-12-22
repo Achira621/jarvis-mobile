@@ -44,13 +44,15 @@ class VoiceService {
     final ok = await init();
     if (!ok) return;
     _wakeWordActive = true;
-    _listenForWakeLoop(onWakeDetected);
+    _listenForWakeLoop(onWakeDetected, backoffMs: 300);
   }
 
   Future<void> _listenForWakeLoop(
-    void Function(String commandAfterWakeWord) onWakeDetected,
-  ) async {
+    void Function(String commandAfterWakeWord) onWakeDetected, {
+    int backoffMs = 300,
+  }) async {
     if (!_wakeWordActive) return;
+
     await _stt.listen(
       onResult: (result) {
         if (!_wakeWordActive) return;
@@ -59,12 +61,30 @@ class VoiceService {
           onWakeDetected(cmd);
         }
       },
+      listenFor: const Duration(seconds: 30),
+      pauseFor: const Duration(seconds: 3),
       listenOptions: SpeechListenOptions(
         listenMode: ListenMode.dictation,
         cancelOnError: false,
         partialResults: true,
       ),
     );
+
+    // Low-power adaptive restart: if STT stops on silence, wait briefly
+    // (backing off up to 2000ms) before restarting so CPU/battery stay minimal.
+    _stt.statusListener = (status) {
+      if (!_wakeWordActive) return;
+      if (status == 'done' || status == 'notListening') {
+        final nextBackoff = (backoffMs * 2).clamp(300, 2000);
+        Future.delayed(Duration(milliseconds: backoffMs), () {
+          if (_wakeWordActive && !_stt.isListening) {
+            _listenForWakeLoop(onWakeDetected, backoffMs: nextBackoff);
+          }
+        });
+      } else if (status == 'listening') {
+        backoffMs = 300;
+      }
+    };
   }
 
   Future<void> stopWakeWordListening() async {
