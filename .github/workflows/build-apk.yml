@@ -32,6 +32,6 @@ jobs:
           tag_name: latest
           name: J.A.R.V.I.S. Mobile (Latest Build)
           files: build/app/outputs/flutter-apk/app-debug.apk
-          prerelease: true
+          prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
