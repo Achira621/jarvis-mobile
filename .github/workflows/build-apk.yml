@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,3 +26,12 @@ jobs:
         with:
           name: jarvis-mobile-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
+      - name: Publish Release APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: J.A.R.V.I.S. Mobile (Latest Build)
+          files: build/app/outputs/flutter-apk/app-debug.apk
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
