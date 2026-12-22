@@ -1,6 +1,8 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import '../models/jarvis_models.dart';
 
-/// Abstract interface for an on-device LLM backend (e.g., llama.cpp, Gemma).
+/// Abstract interface for an LLM backend (local Ollama, cloud OpenAI/Groq, or offline).
 abstract class OnDeviceLlmBackend {
   bool get isModelLoaded;
   String get modelName;
@@ -8,10 +10,82 @@ abstract class OnDeviceLlmBackend {
   Future<String> generate(String prompt);
 }
 
-/// Built-in lightweight local reasoning engine used when no GGUF/MediaPipe
-/// model binary is loaded yet, or on emulators without NPU/GPU acceleration.
+/// Connects to any OpenAI-compatible chat completions endpoint:
+/// - Local Ollama: http://192.168.x.x:11434/v1/chat/completions
+/// - Groq (free/fast): https://api.groq.com/openai/v1/chat/completions
+/// - OpenAI: https://api.openai.com/v1/chat/completions
+class OpenAiCompatibleBackend implements OnDeviceLlmBackend {
+  final String endpointUrl;
+  final String apiKey;
+  final String model;
+
+  OpenAiCompatibleBackend({
+    required this.endpointUrl,
+    required this.apiKey,
+    required this.model,
+  });
+
+  @override
+  bool get isModelLoaded => endpointUrl.isNotEmpty;
+
+  @override
+  String get modelName => model;
+
+  @override
+  Future<void> loadModel(String modelPath) async {}
+
+  @override
+  Future<String> generate(String prompt) async {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (apiKey.trim().isNotEmpty) 'Authorization': 'Bearer ${apiKey.trim()}',
+    };
+
+    final body = jsonEncode({
+      'model': model,
+      'messages': [
+        {
+          'role': 'system',
+          'content':
+              'You are J.A.R.V.I.S., Tony Stark\'s intelligent AI assistant. '
+                  'Be concise, witty, proactive, and helpful. '
+                  'When the user wants a device action, include ONE action tag at the end of your reply:\n'
+                  '[[ACTION:CALL|<phone_number>]]\n'
+                  '[[ACTION:SMS|<phone_number>|<message>]]\n'
+                  '[[ACTION:EMAIL|<email>|<subject>]]\n'
+                  '[[ACTION:SEARCH|<query>]]\n'
+                  '[[ACTION:YOUTUBE|<query>]]\n'
+                  '[[ACTION:MAPS|<place>]]\n'
+                  '[[ACTION:SETTINGS]]',
+        },
+        {'role': 'user', 'content': prompt},
+      ],
+      'temperature': 0.7,
+      'max_tokens': 400,
+    });
+
+    final response = await http
+        .post(Uri.parse(endpointUrl), headers: headers, body: body)
+        .timeout(const Duration(seconds: 25));
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final choices = data['choices'] as List<dynamic>?;
+      if (choices != null && choices.isNotEmpty) {
+        final msg = choices.first['message'] as Map<String, dynamic>?;
+        final content = msg?['content'] as String?;
+        if (content != null && content.trim().isNotEmpty) {
+          return content.trim();
+        }
+      }
+    }
+    throw Exception('LLM API error ${response.statusCode}: ${response.body}');
+  }
+}
+
+/// Built-in offline reasoning engine when no external/local LLM endpoint is configured.
 class LocalRuleLlmBackend implements OnDeviceLlmBackend {
-  String _modelPath = 'Built-in Local Core (v1.0)';
+  String _modelPath = 'Offline Core (Configure Brain in Settings)';
   bool _loaded = true;
 
   @override
@@ -28,7 +102,6 @@ class LocalRuleLlmBackend implements OnDeviceLlmBackend {
 
   @override
   Future<String> generate(String prompt) async {
-    // Parse structured sections from the prompt built by JarvisLlmService
     final userMatch = RegExp(r'USER:\s*(.+)$', dotAll: true).firstMatch(prompt);
     final userQuery = (userMatch?.group(1) ?? prompt).trim();
     final lower = userQuery.toLowerCase();
@@ -40,9 +113,9 @@ class LocalRuleLlmBackend implements OnDeviceLlmBackend {
       final nameMatch =
           RegExp(r'user_name:\s*(.+)', caseSensitive: false).firstMatch(prompt);
       if (nameMatch != null) {
-        return 'You are ${nameMatch.group(1)!.trim()}, sir. I have that stored in my local memory.';
+        return 'You are ${nameMatch.group(1)!.trim()}, sir. All systems are calibrated to your profile.';
       }
-      return 'I do not have your name stored yet. Tell me "My name is ..." and I will remember it locally.';
+      return 'I do not have your name on file yet, sir. Tell me "My name is ..." and I will remember it.';
     }
 
     if (lower.contains('what do you remember') ||
@@ -53,10 +126,10 @@ class LocalRuleLlmBackend implements OnDeviceLlmBackend {
           dotAll: true,
         ).firstMatch(prompt);
         if (memSection != null) {
-          return 'Here is what I currently recall from on-device memory:\n${memSection.group(1)!.trim()}';
+          return 'Here is what I currently recall from my memory banks, sir:\n${memSection.group(1)!.trim()}';
         }
       }
-      return 'My local memory bank is currently empty. As we talk, I will automatically learn your preferences and facts.';
+      return 'My memory banks are currently clear, sir.';
     }
 
     if (hasRag) {
@@ -65,7 +138,32 @@ class LocalRuleLlmBackend implements OnDeviceLlmBackend {
         dotAll: true,
       ).firstMatch(prompt);
       if (ragSection != null) {
-        return 'Based on your local files and notes:\n\n${ragSection.group(1)!.trim()}';
+        return 'From your local files, sir:\n\n${ragSection.group(1)!.trim()}';
+      }
+    }
+
+    // Simple offline math evaluator
+    final mathMatch =
+        RegExp(r'(-?\d+(?:\.\d+)?)\s*([+\-*/])\s*(-?\d+(?:\.\d+)?)')
+            .firstMatch(lower);
+    if (mathMatch != null) {
+      final a = double.tryParse(mathMatch.group(1)!);
+      final op = mathMatch.group(2)!;
+      final b = double.tryParse(mathMatch.group(3)!);
+      if (a != null && b != null) {
+        final res = switch (op) {
+          '+' => a + b,
+          '-' => a - b,
+          '*' => a * b,
+          '/' => b != 0 ? a / b : double.nan,
+          _ => double.nan,
+        };
+        if (!res.isNaN) {
+          final formatted = res == res.roundToDouble()
+              ? res.toInt().toString()
+              : res.toStringAsFixed(2);
+          return 'The result is $formatted, sir.';
+        }
       }
     }
 
@@ -73,25 +171,40 @@ class LocalRuleLlmBackend implements OnDeviceLlmBackend {
         lower.contains('hi jarvis') ||
         lower == 'hi' ||
         lower == 'hey') {
-      return 'At your service. All local systems are nominal. How can I assist you?';
+      return 'At your service, sir. All systems are online and awaiting your command.';
     }
 
     if (lower.contains('time') || lower.contains('date')) {
       final now = DateTime.now();
-      return 'The current local time is ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} on ${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}.';
+      return 'It is ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} on ${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}, sir.';
     }
 
-    return 'Understood: "$userQuery". I have logged this interaction to my local memory. '
-        '(Tip: Load a GGUF/Gemma model in Settings for full generative on-device inference.)';
+    return 'I\'m currently running on my offline core, sir. Tap the Brain icon (🧠) in the top bar to connect Groq, OpenAI, or local Ollama for full AI reasoning.';
   }
 }
 
-/// Orchestrates prompt construction with memory, RAG context, and the LLM backend.
+/// Orchestrates prompt construction with memory, RAG context, and the active LLM backend.
 class JarvisLlmService {
-  final OnDeviceLlmBackend backend;
+  OnDeviceLlmBackend backend;
 
   JarvisLlmService({OnDeviceLlmBackend? backend})
       : backend = backend ?? LocalRuleLlmBackend();
+
+  void configureApiBrain({
+    required String endpointUrl,
+    required String apiKey,
+    required String model,
+  }) {
+    if (endpointUrl.trim().isEmpty) {
+      backend = LocalRuleLlmBackend();
+    } else {
+      backend = OpenAiCompatibleBackend(
+        endpointUrl: endpointUrl.trim(),
+        apiKey: apiKey.trim(),
+        model: model.trim().isEmpty ? 'llama-3.1-8b-instant' : model.trim(),
+      );
+    }
+  }
 
   Future<String> respond({
     required String userInput,
@@ -99,10 +212,6 @@ class JarvisLlmService {
     required List<KnowledgeChunk> knowledge,
   }) async {
     final buffer = StringBuffer();
-    buffer.writeln(
-      'SYSTEM: You are JARVIS, a concise, intelligent, on-device mobile AI assistant.',
-    );
-
     if (memories.isNotEmpty) {
       buffer.writeln('[MEMORY]');
       for (final m in memories) {
@@ -120,6 +229,10 @@ class JarvisLlmService {
     }
 
     buffer.writeln('USER: $userInput');
-    return backend.generate(buffer.toString());
+    try {
+      return await backend.generate(buffer.toString());
+    } catch (e) {
+      return 'Brain connection error: $e';
+    }
   }
 }

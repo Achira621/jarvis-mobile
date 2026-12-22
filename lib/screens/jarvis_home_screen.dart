@@ -130,6 +130,17 @@ class _JarvisHomeScreenState extends State<JarvisHomeScreen> {
         memories: memories,
         knowledge: knowledge,
       );
+
+      final llmAction = await widget.actionService.executeLlmActionTag(replyText);
+      if (llmAction.handled) {
+        actionTag = llmAction.actionTag;
+        replyText = replyText
+            .replaceAll(RegExp(r'\[\[ACTION:[^\]]+\]\]'), '')
+            .trim();
+        if (replyText.isEmpty && llmAction.response != null) {
+          replyText = llmAction.response!;
+        }
+      }
     }
 
     final jarvisMsg = ChatMessage(
@@ -348,6 +359,88 @@ class _JarvisHomeScreenState extends State<JarvisHomeScreen> {
     );
   }
 
+  Future<void> _openBrainSettingsDialog() async {
+    final endpointCtrl = TextEditingController(
+      text: 'https://api.groq.com/openai/v1/chat/completions',
+    );
+    final keyCtrl = TextEditingController();
+    final modelCtrl = TextEditingController(text: 'llama-3.1-8b-instant');
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0D1321),
+        title: const Text(
+          'JARVIS BRAIN CONFIG',
+          style: TextStyle(color: Color(0xFF00E5FF), fontSize: 16),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Connect Groq, OpenAI, or local Ollama for full AI reasoning & tool execution.',
+                style: TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: endpointCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'API Endpoint URL',
+                  labelStyle: TextStyle(color: Colors.white54),
+                ),
+              ),
+              TextField(
+                controller: keyCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'API Key (blank for local Ollama)',
+                  labelStyle: TextStyle(color: Colors.white54),
+                ),
+              ),
+              TextField(
+                controller: modelCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'Model Name',
+                  labelStyle: TextStyle(color: Colors.white54),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              widget.llmService.configureApiBrain(
+                endpointUrl: '',
+                apiKey: '',
+                model: '',
+              );
+              setState(() {});
+              Navigator.pop(ctx);
+            },
+            child: const Text('USE OFFLINE'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              widget.llmService.configureApiBrain(
+                endpointUrl: endpointCtrl.text,
+                apiKey: keyCtrl.text,
+                model: modelCtrl.text,
+              );
+              setState(() {});
+              Navigator.pop(ctx);
+            },
+            child: const Text('CONNECT BRAIN'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -374,6 +467,11 @@ class _JarvisHomeScreenState extends State<JarvisHomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Configure AI Brain',
+            icon: const Icon(Icons.memory, color: Color(0xFF00E5FF)),
+            onPressed: _openBrainSettingsDialog,
+          ),
           IconButton(
             tooltip: _wakeWordEnabled
                 ? 'Disable "Hey Jarvis" Wake Word'
